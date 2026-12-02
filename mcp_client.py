@@ -87,7 +87,7 @@ class MCPClient:
         
         return await self.session().call_tool(
             tool_name,
-            tool_input,x
+            tool_input,
         )
         
     async def list_prompts(self) -> list[types.Prompt]:
