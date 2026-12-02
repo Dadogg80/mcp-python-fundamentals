@@ -3,23 +3,23 @@
 A hands-on implementation of the Model Context Protocol (MCP)
 using Python, FastMCP, and the Anthropic Claude API.
 
-The project explores how AI applications interact with external
-tools, resources, and services through a standardized protocol.
-
-Developed as part of Anthropic's Claude Academy courses.
+Developed through Anthropic's Claude Academy courses to explore
+MCP architecture, LLM integrations, client-server communication,
+and protocol capabilities.
 
 ## Features
 
-| Feature | Description |
-|---|---|
-| Tools | Tool discovery and execution |
-| Resources | Document retrieval and context injection |
-| Prompts | Reusable and parameterized workflows |
-| Sampling | Server-initiated LLM requests through the client |
-| Logging | Server-to-client log notifications |
-| Progress | Server-side reporting; client integration pending |
-| Interactive CLI | AI-powered chat with autocompletion |
-| Multi-server support | Connections to multiple MCP servers |
+| Feature | Description | Status |
+|---|---|---|
+| Tools | Tool discovery and execution | Implemented |
+| Resources | Document retrieval and context injection | Implemented |
+| Prompts | Reusable and parameterized workflows | Implemented |
+| Sampling | Server-initiated LLM requests | Implemented |
+| Logging | Server-to-client notifications | Verified |
+| Progress | Server-side progress reporting | Partial |
+| Roots | Client-defined filesystem boundaries | Tested |
+| Interactive CLI | AI-powered chat and autocompletion | Implemented |
+| Multi-server | Connections to multiple MCP servers | Implemented |
 
 ## Architecture
 
@@ -37,10 +37,13 @@ flowchart TD
 
     Client <-->|Sampling| LLM
     Server -.->|Logging Notifications| Client
-```
 
-The host application coordinates communication between the user,
-the language model, and the MCP client.
+    Client --- Roots[Approved Roots]
+    Server <-->|Roots Discovery| Roots
+
+    Tools --> Validation[Path Validation]
+    Validation --> Filesystem[Local Filesystem]
+```
 
 The MCP server exposes three core primitives:
 
@@ -48,28 +51,28 @@ The MCP server exposes three core primitives:
 - **Resources:** Application-controlled contextual data.
 - **Prompts:** User-controlled reusable instructions.
 
+Sampling and Roots are client capabilities. Logging and
+Progress provide server-to-client notifications.
+
 ## Technology Stack
 
 - Python 3.10–3.13
-- MCP Python SDK 1.8.0
-- FastMCP
+- MCP Python SDK 1.8.0 / FastMCP
 - Anthropic Claude API
 - JSON-RPC / STDIO
-- asyncio
-- prompt-toolkit
-- uv
-- MCP Inspector
+- asyncio / prompt-toolkit
+- uv / MCP Inspector
 
 ## Getting Started
 
-### 1. Clone the repository
+Clone the repository:
 
 ```bash
 git clone https://github.com/Dadogg80/mcp-python-fundamentals.git
 cd mcp-python-fundamentals
 ```
 
-### 2. Configure environment variables
+Configure the environment:
 
 ```bash
 cp .env.example .env
@@ -86,48 +89,58 @@ USE_UV=1
 Obtain an API key from the
 [Claude Console](https://console.anthropic.com/).
 
-Never commit API keys or `.env` files to version control.
-
-The main chat model is configurable through `CLAUDE_MODEL`.
-The sampling callback currently uses Claude Haiku 4.5.
-
-### 3. Install and run
+Install dependencies and start the application:
 
 ```bash
 uv sync --locked
-source .venv/bin/activate
 uv run main.py
 ```
 
-The virtual environment activation is optional when using `uv run`.
+Never commit `.env` files or API credentials.
 
 ## Usage
 
-### Document context
+### Interactive CLI
 
 ```text
 > Tell me about @deposition.md
-```
-
-### Reusable prompts
-
-```text
 > /format deposition.md
-```
-
-### Sampling
-
-```text
-> Use the summarize tool to summarize the following text: ...
-```
-
-### Notifications
-
-```text
+> Use the summarize tool to summarize this text: ...
 > Use the add tool to calculate 10 + 25.
 ```
 
-Press Tab for command and argument autocompletion.
+Use `@` for document context, `/` for reusable prompts,
+and Tab for autocompletion.
+
+### Roots
+
+Start the application with an approved directory:
+
+```bash
+mkdir -p roots_demo
+echo "MCP Roots test document" > roots_demo/example.txt
+
+uv run main.py --root ./roots_demo
+```
+
+Multiple directories can be configured:
+
+```bash
+uv run main.py --root ./documents --root ./videos
+```
+
+Example requests:
+
+```text
+> List the approved root directories.
+> List the contents of the approved directory.
+```
+
+The server validates resolved filesystem paths against the
+client-provided Roots before allowing directory access.
+
+Roots are application-level boundaries, not an operating
+system sandbox.
 
 ## Testing and Debugging
 
@@ -137,11 +150,8 @@ Launch MCP Inspector:
 uv run mcp dev mcp_server.py
 ```
 
-MCP Inspector supports inspection of tools, resources,
-prompts, protocol messages, and server responses.
-
-Tool execution and logging notifications have been manually
-verified through the CLI.
+Manual CLI testing covers tool execution, logging
+notifications, Roots discovery, and directory access control.
 
 Automated testing is not currently configured.
 
@@ -150,6 +160,12 @@ Automated testing is not currently configured.
 ```text
 mcp-python-fundamentals/
 ├── core/
+│   ├── chat.py
+│   ├── claude.py
+│   ├── cli.py
+│   ├── cli_chat.py
+│   ├── tools.py
+│   └── utils.py
 ├── main.py
 ├── mcp_client.py
 ├── mcp_server.py
@@ -159,54 +175,45 @@ mcp-python-fundamentals/
 └── README.md
 ```
 
-## Implementation Status
+## Compatibility and Limitations
 
-| Feature | Status |
-|---|---|
-| Tools | Implemented |
-| Resources | Implemented |
-| Prompts | Implemented |
-| Sampling | Implemented |
-| Logging Notifications | Verified |
-| Progress Notifications | Partial implementation |
-| Roots | Pending |
-| Streamable HTTP | Pending |
-| Advanced State Management | Pending |
+The project retains MCP Python SDK 1.8.0 for compatibility
+with the original course environment.
 
-## Compatibility and Known Limitations
+- Progress callback integration requires additional
+  handling in SDK 1.8.0.
+- The research tool remains an incomplete exercise.
+- Filesystem access is restricted by application-level
+  path validation.
+- Video conversion is outside the current project scope.
+- Sampling, Logging, and Roots are deprecated in the
+  [MCP 2026-07-28 revision](https://modelcontextprotocol.io/specification/2026-07-28/changelog).
 
-The project retains MCP Python SDK 1.8.0 to maintain
-compatibility with the original course environment.
-
-Progress callback integration is pending because
-`ClientSession.call_tool()` in SDK 1.8.0 does not support
-the `progress_callback` parameter.
-
-The research tool remains an incomplete exercise, and
-tool execution error handling requires improvement.
-
-Sampling and Logging are retained for educational purposes
-but are deprecated in the
-[MCP 2026-07-28 revision](https://modelcontextprotocol.io/specification/2026-07-28/changelog).
-
-This project is intended for educational purposes,
-not production deployment.
+This is an educational project, not a production-ready
+MCP implementation.
 
 ## Claude Academy
 
-### Introduction to Model Context Protocol
+| Course | Status |
+|---|---|
+| Introduction to Model Context Protocol | Completed |
+| Model Context Protocol: Advanced Topics | In progress |
 
-- Status: Completed
-- Lessons: 10
-- Final assessment: Passed
-- Completion badge: Earned
-- Completed: December 2, 2026
+The introductory course assessment was passed and the
+completion badge was earned on December 2, 2026.
 
-### Model Context Protocol: Advanced Topics
+Advanced topics covered:
 
-- Status: In progress
-- Current topics: Sampling and Notifications
-- Next topic: Roots
+- Sampling
+- Logging and Progress Notifications
+- Roots
+
+Next topics:
+
+- JSON message types
+- STDIO transport
+- Streamable HTTP
+- State management
 
 ## References
 

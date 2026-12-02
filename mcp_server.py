@@ -1,3 +1,10 @@
+from pathlib import Path
+
+from core.utils import (
+    file_url_to_path,
+    local_path,
+    local_roots,
+)
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 from mcp.server.fastmcp.prompts import base
@@ -15,6 +22,78 @@ docs = {
     "plan.md": "The plan outlines the steps for the project's implementation.",
     "spec.txt": "These specifications define the technical requirements for the equipment.",
 }
+
+async def is_path_allowed(
+    requested_path: Path,
+    ctx: Context,
+) -> bool:
+    """Check whether a path is within an approved root."""
+
+    roots_result = await ctx.session.list_roots()
+    client_roots = local_roots(roots_result.roots)
+
+    requested_path = local_path(requested_path).resolve()
+
+    for root in client_roots:
+        root_path = file_url_to_path(root.uri).resolve()
+
+        if not root_path.is_dir():
+            continue
+
+        try:
+            requested_path.relative_to(root_path)
+            return True
+
+        except ValueError:
+            continue
+
+    return False
+
+@mcp.tool(
+    name="list_roots",
+    description="List the approved root directories"
+)
+
+@mcp.tool(
+    name="read_dir",
+    description="Read the contents of a directory within an approved root"
+)
+async def read_dir(
+    path: str = Field(
+        description="Path to a directory to read"
+    ),
+    *,
+    ctx: Context,
+) -> list[str]:
+    """Read directory contents within an approved root."""
+
+    requested_path = local_path(path).resolve()
+
+    if not await is_path_allowed(requested_path, ctx):
+        raise ValueError(
+            "Access denied: path is outside approved roots"
+        )
+
+    if not requested_path.is_dir():
+        raise ValueError(
+            f"Directory does not exist: {path}"
+        )
+
+    return [
+        entry.name
+        for entry in requested_path.iterdir()
+    ]
+
+async def list_roots(ctx: Context) -> list[str]:
+    """List the approved root directories."""
+
+    roots_result = await ctx.session.list_roots()
+    client_roots = local_roots(roots_result.roots)
+
+    return [
+        str(file_url_to_path(root.uri))
+        for root in client_roots
+    ]
 
 
 @mcp.tool(
@@ -173,6 +252,13 @@ def fetch_doc(doc_id: str) -> str:
 
     Args:
         doc_id (str): The ID of the document to fetch.
+from pathlib import Path
+
+from core.utils import (
+    file_url_to_path,
+    local_path,
+    local_roots,
+)
 
     Returns:
         str: The content of the document.

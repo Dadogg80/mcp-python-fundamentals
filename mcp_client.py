@@ -1,6 +1,8 @@
 import sys
 import asyncio
 import json
+from pathlib import Path
+from pydantic import FileUrl
 
 from typing import Optional, Any
 from contextlib import AsyncExitStack
@@ -16,6 +18,9 @@ from mcp.types import (
     TextContent,
     SamplingMessage,
     LoggingMessageNotificationParams,
+    Root,
+    ListRootsResult,
+    ErrorData,
 )
 
 anthropic_client = AsyncAnthropic()
@@ -27,12 +32,44 @@ class MCPClient:
         command: str,
         args: list[str],
         env: Optional[dict] = None,
+        roots: Optional[list[str]] = None,
     ):
         self._command = command
         self._args = args
         self._env = env
+        self._roots = self._create_roots(roots) if roots else []
         self._session: Optional[ClientSession] = None
         self._exit_stack: AsyncExitStack = AsyncExitStack()
+        
+    def _create_roots(self, root_paths: list[str]) -> list[Root]:
+        """Convert directory paths to MCP Root objects."""
+
+        roots = []
+
+        for path in root_paths:
+            p = Path(path).expanduser().resolve(strict=True)
+
+            if not p.is_dir():
+                raise ValueError(f"Root must be a directory: {path}")
+
+            file_url = FileUrl(p.as_uri())
+
+            roots.append(
+                Root(
+                    uri=file_url,
+                    name=p.name or "Root",
+                )
+            )
+
+        return roots
+    
+    async def _handle_list_roots(
+        self,
+        context: RequestContext["ClientSession", Any],
+    ) -> ListRootsResult | ErrorData:
+        """Handle root directory requests from the MCP server."""
+
+        return ListRootsResult(roots=self._roots)
 
     async def connect(self):
         server_params = StdioServerParameters(
@@ -45,13 +82,15 @@ class MCPClient:
         )
         _stdio, _write = stdio_transport
         self._session = await self._exit_stack.enter_async_context(
-            ClientSession(
-                _stdio,
-                _write,
-                sampling_callback=self.sampling_callback,
-                logging_callback=self.logging_callback,
-            )
+        ClientSession(
+            _stdio,
+            _write,
+            sampling_callback=self.sampling_callback,
+            logging_callback=self.logging_callback,
+            list_roots_callback=self._handle_list_roots,
         )
+        )
+
         await self._session.initialize()
 
     def session(self) -> ClientSession:

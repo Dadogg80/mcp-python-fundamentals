@@ -9,6 +9,7 @@ from core.claude import Claude
 
 from core.cli_chat import CliChat
 from core.cli import CliApp
+import argparse
 
 load_dotenv()
 
@@ -26,7 +27,28 @@ assert anthropic_api_key, (
 async def main():
     claude_service = Claude(model=claude_model)
 
-    server_scripts = sys.argv[1:]
+    parser = argparse.ArgumentParser(
+    description="MCP command-line application"
+)
+
+    parser.add_argument(
+        "--root",
+        action="append",
+        default=[],
+        help="Approved root directory",
+    )
+
+    parser.add_argument(
+        "server_scripts",
+        nargs="*",
+        help="Additional MCP server scripts",
+    )
+
+    cli_args = parser.parse_args()
+
+    root_paths = cli_args.root
+    server_scripts = cli_args.server_scripts
+
     clients = {}
 
     command, args = (
@@ -37,9 +59,12 @@ async def main():
 
     async with AsyncExitStack() as stack:
         doc_client = await stack.enter_async_context(
-            MCPClient(command=command, args=args)
+            MCPClient(
+                command=command,
+                args=args,
+                roots=root_paths,
+            )
         )
-        clients["doc_client"] = doc_client
 
         for i, server_script in enumerate(server_scripts):
             client_id = f"client_{i}_{server_script}"
