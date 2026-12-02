@@ -1,6 +1,8 @@
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 from mcp.server.fastmcp.prompts import base
+from mcp.server.fastmcp import FastMCP, Context
+from mcp.types import SamplingMessage, TextContent
 
 mcp = FastMCP("DocumentMCP", log_level="ERROR")
 
@@ -37,14 +39,6 @@ def read_document(
     return docs[doc_id]
 
 
-"""Edit a document by replacing a string in the document's content with a new string.
-
-Raises:
-    ValueError: If the document with the specified ID is not found.
-
-Returns:
-    str: The updated content of the document after the replacement.
-"""
 @mcp.tool(
     name="edit_document",
     description="Edit a document by replacing a string in the documents content with a new string."
@@ -54,13 +48,109 @@ def edit_document(
     old_str: str = Field(description="The text to replace. Must match exactly, including whitespace."),
     new_str: str = Field(description="The new text to insert in place of the old text.")
 ):
+    """Edit a document by replacing a string in the document's content with a new string.
+
+    Raises:
+        ValueError: If the document with the specified ID is not found.
+
+    Returns:
+        str: The updated content of the document after the replacement.
+    """
+    
     if doc_id not in docs:
         raise ValueError(f"Doc with id {doc_id} not found")
     
     docs[doc_id] = docs[doc_id].replace(old_str, new_str)
 
+@mcp.tool(
+    name="research",
+    description="Research a given topic"
+)
+async def research(
+    topic: str = Field(description="Topic to research"),
+    *,
+    context: Context
+) -> str:
+    """Research a given topic and generate a report based on the findings.
 
-@mcp.resource(  
+    Args:
+        context (Context): The context of the request.
+        topic (str, optional): The topic to research. Defaults to Field(description="Topic to research").
+
+    Returns:
+        str: The generated report based on the research findings.
+    """
+    
+    await context.info("About to do research...")
+    await context.report_progress(20, 100)
+    sources = await do_research(topic)
+
+    await context.info("Writing report...")
+    await context.report_progress(70, 100)
+    results = await generate_report(sources)
+
+    return results
+
+@mcp.tool(
+    name="summarize",
+    description="Summarizes the given text."
+)
+async def summarize(text_to_summarize: str, ctx: Context):
+    """Summarizes the given text.
+
+    Raises:
+        ValueError: If the summarization fails.
+
+    Returns:
+        str: The summarized text.
+    """
+    
+    prompt = f"""
+    Please summarize the following text:
+    {text_to_summarize}
+    """
+
+    result = await ctx.session.create_message(
+        messages=[
+            SamplingMessage(
+                role="user",
+                content=TextContent(
+                    type="text",
+                    text=prompt
+                )
+            )
+        ],
+        max_tokens=4000,
+        system_prompt="You are a helpful research assistant",
+    )
+
+    if result.content.type == "text":
+        return result.content.text
+    else:
+        raise ValueError("Sampling failed")
+
+@mcp.tool(
+    name="add",
+    description="Adds two numbers"
+)
+async def add(a: int, b: int, ctx: Context) -> int:
+    """Adds two numbers and reports progress.
+
+    Args:
+        a (int): The first number to add.
+        b (int): The second number to add.
+        ctx (Context): The context object for reporting progress and info messages.
+
+    Returns:
+        int: The sum of the two numbers.
+    """
+
+    await ctx.info("OK, adding...")
+    await ctx.report_progress(80, 100)
+
+    return a + b
+
+@mcp.resource(
     "docs://documents",
     mime_type="application/json"
 )
@@ -70,6 +160,7 @@ def list_docs() -> list[str]:
     Returns:
         list[str]: A list of all document IDs available in the system.
     """
+    
     return list(docs.keys())
 
 
@@ -103,23 +194,20 @@ def format_document(
     doc_id: str = Field(description="Id of the document to format")
 ) -> list[base.Message]:
     prompt = f"""
-Your goal is to reformat a document to be written with markdown syntax.
+        Your goal is to reformat a document to be written with markdown syntax.
 
-The id of the document you need to reformat is:
-<document_id>
-{doc_id}
-</document_id>
+        The id of the document you need to reformat is:
+        <document_id>
+        {doc_id}
+        </document_id>
 
-Add in headers, bullet points, tables, etc as necessary. Feel free to add in structure.
-Use the 'edit_document' tool to edit the document. After the document has been edited, respond with the final version of the doc. Don't explain your changes.
-"""
+        Add in headers, bullet points, tables, etc as necessary. Feel free to add in structure.
+        Use the 'edit_document' tool to edit the document. After the document has been edited, respond with the final version of the doc. Don't explain your changes.
+    """
 
     return [
         base.UserMessage(prompt)
     ]
-    
-# TODO: Write a prompt to summarize a doc
-
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

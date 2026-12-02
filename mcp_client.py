@@ -1,13 +1,25 @@
-import resource
 import sys
 import asyncio
 import json
-from pydantic import AnyUrl
+
 from typing import Optional, Any
 from contextlib import AsyncExitStack
+from pydantic import AnyUrl
+from anthropic import AsyncAnthropic
+
 from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
+from mcp.client.session import RequestContext
+from mcp.types import (
+    CreateMessageRequestParams,
+    CreateMessageResult,
+    TextContent,
+    SamplingMessage,
+    LoggingMessageNotificationParams,
+)
 
+anthropic_client = AsyncAnthropic()
+model = "claude-haiku-4-5"
 
 class MCPClient:
     def __init__(
@@ -33,7 +45,12 @@ class MCPClient:
         )
         _stdio, _write = stdio_transport
         self._session = await self._exit_stack.enter_async_context(
-            ClientSession(_stdio, _write)
+            ClientSession(
+                _stdio,
+                _write,
+                sampling_callback=self.sampling_callback,
+                logging_callback=self.logging_callback,
+            )
         )
         await self._session.initialize()
 
@@ -50,11 +67,13 @@ class MCPClient:
         Returns:
             list[types.Tool]: _description_
         """
+        
         result = await self.session().list_tools()
         return result.tools
 
     async def call_tool(
-        self, tool_name: str, tool_input: dict
+        self, tool_name: str,
+        tool_input: dict
     ) -> types.CallToolResult | None:
         """Call a tool on the MCP server.
 
@@ -65,18 +84,27 @@ class MCPClient:
         Returns:
             types.CallToolResult | None: The result of the tool call, or None if the call failed.
         """
-        return await self.session().call_tool(tool_name, tool_input)
-
+        
+        return await self.session().call_tool(
+            tool_name,
+            tool_input,x
+        )
+        
     async def list_prompts(self) -> list[types.Prompt]:
         """List all prompts defined by the MCP server.
 
         Returns:
             list[types.Prompt]: A list of prompts defined by the MCP server.
         """
+        
         result = await self.session().list_prompts()
         return result.prompts
 
-    async def get_prompt(self, prompt_name, args: dict[str, str]):
+    async def get_prompt(
+        self,
+        prompt_name,
+        args: dict[str, str]
+    ):
         """Get the messages for a specific prompt defined by the MCP server.
 
         Args:
@@ -84,12 +112,16 @@ class MCPClient:
             args (dict[str, str]): The arguments for the prompt.
 
         Returns:
-            list[base.Message]: The messages for the specified prompt.
+            str: The messages for the specified prompt as a string.
         """
+        
         result = await self.session().get_prompt(prompt_name, args)
         return result.messages
 
-    async def read_resource(self, uri: str) -> Any:
+    async def read_resource(
+        self,
+        uri: str
+    ) -> Any:
         """Read a resource from the MCP server and parse its contents.
 
         Args:
@@ -108,6 +140,106 @@ class MCPClient:
             
         return resource.text
     
+    
+    async def chat(
+        self,
+        input_messages: list[SamplingMessage],
+        max_tokens=4000
+    ) -> str:
+        """Chat with the model using the provided input messages.
+    
+        Args:
+            input_messages (list[SamplingMessage]): The list of input messages to send to the model.
+            max_tokens (int, optional): The maximum number of tokens to generate in the response. Defaults to 4000.
+
+        Returns:
+            str: The generated response text from the model.
+        """
+        
+        messages = []
+        for msg in input_messages:
+            if msg.role == "user" and msg.content.type == "text":
+                content = (
+                    msg.content.text
+                    if hasattr(msg.content, "text")
+                    else str(msg.content)
+                )
+                messages.append({"role": "user", "content": content})
+            elif msg.role == "assistant" and msg.content.type == "text":
+                content = (
+                    msg.content.text
+                    if hasattr(msg.content, "text")
+                    else str(msg.content)
+                )
+                messages.append({"role": "assistant", "content": content})
+        response = await anthropic_client.messages.create(
+            model=model,
+            messages=messages,
+            max_tokens=max_tokens,
+        )
+        text = "".join([p.text for p in response.content if p.type == "text"])
+        return text
+
+
+    async def sampling_callback(
+        self,
+        context: RequestContext,
+        params: CreateMessageRequestParams,
+    ) -> CreateMessageResult:
+        """Handle the sampling callback by generating a response from the model using the provided messages.
+
+        Args:
+            context (RequestContext): The context of the request.
+            params (CreateMessageRequestParams): The parameters of the create message request.
+
+        Returns:
+            CreateMessageResult: The result of the create message request containing the assistant's response.
+        """
+        
+        text = await self.chat(params.messages)
+
+        return CreateMessageResult(
+            role="assistant",
+            model=model,
+            content=TextContent(type="text", text=text),
+        )
+    
+    
+    async def logging_callback(
+        self,
+        params: LoggingMessageNotificationParams
+    ):
+        """Handle logging messages from the server.
+
+        Args:
+            params (LoggingMessageNotificationParams): The parameters of the logging message notification.
+        """
+        
+        print(params.data)
+
+    async def print_progress_callback(
+        self,
+        progress: float,
+        total: float | None,
+        message: str | None,
+    ) -> None:
+        """Handle progress notifications from the MCP server.
+
+        Args:
+            progress (float): The current progress value.
+            total (float | None): The total value for progress, if available.
+            message (str | None): An optional message describing the progress.
+        """
+
+        if total is not None and total > 0:
+            percentage = (progress / total) * 100
+            print(f"Progress: {progress}/{total} ({percentage:.1f}%)")
+        else:
+            print(f"Progress: {progress}")
+
+        if message:
+            print(message)
+                
     async def cleanup(self):
         await self._exit_stack.aclose()
         self._session = None
@@ -121,13 +253,45 @@ class MCPClient:
 
 
 # For testing
+# async def main():
+#     async with MCPClient(
+#         command="uv", args=["run", "mcp_server.py"]
+#     ) as client:
+#         result = await client.list_tools()
+#         print(result)
+
+
+# for testing sampling callback
+# async def main():
+#     async with MCPClient(
+#         command="uv",
+#         args=["run", "mcp_server.py"],
+#     ) as client:
+#         result = await client.call_tool(
+#             tool_name="summarize",
+#             tool_input={
+#                 "text_to_summarize": (
+#                     "Model Context Protocol is an open standard "
+#                     "that enables AI applications to communicate "
+#                     "with external tools and data sources."
+#                 )
+#             },
+#         )
+
+#         print(result)
+        
+# For testing notifications
 async def main():
     async with MCPClient(
-        command="uv", args=["run", "mcp_server.py"]
+        command="uv",
+        args=["run", "mcp_server.py"],
     ) as client:
-        result = await client.list_tools()
+        result = await client.call_tool(
+            tool_name="add",
+            tool_input={"a": 1, "b": 3},
+        )
+
         print(result)
-  
 
 if __name__ == "__main__":
     if sys.platform == "win32":
